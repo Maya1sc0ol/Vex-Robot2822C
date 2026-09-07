@@ -9,8 +9,13 @@ using HeadingHoldMode = warbots::Drive::HeadingHoldMode;
 // --- Auton-wide constants ---
 const double ARM_HOME_DEG        = 0.0;
 const double ARM_FIRST_LEVEL_DEG = 25.0;
+const double ARM_HIGHEST_DEG     = 100.0;  // matches ARM_POSITIONS' top preset (main.cpp)
 const double ARM_TOLERANCE_DEG   = 3.0;
-const int    CLAW_SETTLE_MS      = 500;  // time to let the claw finish moving before continuing
+const int    CLAW_SETTLE_MS      = 120;  // time to let the claw finish moving before continuing -
+                                          // cut from 500: transitions felt like dead pauses. Riskiest
+                                          // of the dwell cuts (flat wait, no feedback on claw position) -
+                                          // watch on hardware that the claw fully seats/releases before
+                                          // the next drive leg starts
 
 // Builds the standard full-sensor column set every tuning/diagnostic auton logs: per-side and
 // per-motor drivetrain telemetry, full IMU, the horizontal tracking wheel, fused odometry pose,
@@ -76,8 +81,10 @@ static std::vector<warbots::LogColumn> fullTelemetryColumns(volatile int& curren
 void register_autons() {
     selector.autons_add({
         // {shown on brain, function name} - first entry is the default selection
-        {"PID Tune Test", pidTuneTest},
+        {"Maya Red",  mayaRed},
+        {"Maya Blue", mayaBlue},
         {"Red Auto",  redAuto},
+        {"PID Tune Test", pidTuneTest},
         {"Blue Auto", blueAuto},
         {"Skills",    skills},
         {"Red Left", redLeft},
@@ -97,32 +104,71 @@ void redAuto(){
     closeclaw();
     pros::delay(CLAW_SETTLE_MS);
 
-    drive.PID_driveInches(12, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading);
+    drive.PID_driveInches(24, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading, false);
 
     heading -= 90.0;  // left turn (CW-positive convention)
-    drive.PID_turnToHeading(heading, 127, 1.0);
+    drive.PID_turnToHeading(heading, 127, 1.0, false);
 
-    drive.PID_driveInches(12, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading);
+    drive.PID_driveInches(24, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading, false);
 
     armGoTo(ARM_FIRST_LEVEL_DEG, ARM_TOLERANCE_DEG);
 
-    drive.PID_driveInches(4, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading);
+    drive.PID_driveInches(3, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading, false);
 
     openclaw();
     pros::delay(CLAW_SETTLE_MS);
 
-    drive.PID_driveInches(-4, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading);
+    drive.PID_driveInches(-3, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading, false);
 
     armGoTo(ARM_HOME_DEG, ARM_TOLERANCE_DEG);
 
-    drive.PID_driveInches(-12, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading);
+    drive.PID_driveInches(-24, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading, false);
 
     heading += 90.0;  // back to original heading
-    drive.PID_turnToHeading(heading, 127, 1.0);
+    drive.PID_turnToHeading(heading, 127, 1.0, false);
 
-    drive.PID_driveInches(-12, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading);
+    // Last leg: leave coastAfterStop at its default (true) so the drivetrain is released back to
+    // coast before opcontrol()'s joystick control could ever take over.
+    drive.PID_driveInches(-24, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading);
+}
+//drive.PID_driveInches(-24, 127); drive full speed
+
+// Translated from the move list in programming notes.md: score off the first drive leg, stow the
+// arm, turn left 45deg, then clear out backward at full speed for a fixed time (not a fixed
+// distance, so driveTimed() is used instead of PID_driveInches for that last leg).
+void mayaRed(){
+    double heading = 0.0;
+
+    closeclaw();
+    pros::delay(CLAW_SETTLE_MS);
+
+    armGoTo(ARM_FIRST_LEVEL_DEG, ARM_TOLERANCE_DEG);
+
+    drive.PID_driveInches(5, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading, false);
+
+    openclaw();  // score
+    pros::delay(CLAW_SETTLE_MS);
+
+    drive.PID_driveInches(-3, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading, false);
+
+    armGoTo(ARM_HIGHEST_DEG, ARM_TOLERANCE_DEG);
+    armGoTo(ARM_HOME_DEG, ARM_TOLERANCE_DEG);
+
+    heading -= 45.0;  // left turn (CW-positive convention)
+    drive.PID_turnToHeading(heading, 127, 1.0, false);
+
+    // Time-based, not distance-based - full speed backward for 1s. Last action, so this
+    // internally releases the drivetrain back to coast before opcontrol() could take over.
+    drive.driveTimed(-127, 1000);
 }
 
+// Mirror of mayaRed() - PID_turnDegrees() applies its own mirror flip internally, so the one
+// turn in the sequence comes out reversed; both drive legs and the timed backward leg are
+// symmetric left/right and need no mirroring.
+void mayaBlue(){
+    drive.setMirrored(true);
+    mayaRed();
+}
 
 void redLeft(){
     drive.setMirrored(true);
@@ -141,11 +187,10 @@ void skills() {
 void pidTuneTest() {
     const double TUNE_DISTANCE_IN  = 24.0;
     const int    PAUSE_MS          = 1000;
-    const double TUNE_KP           = 6.0;     // reverted from 4.5: pid_tune_12/13.csv's new error_in
-                                               // column shows the "never settles" failure is a smooth
-                                               // monotonic creep, NOT an oscillation/limit-cycle as
-                                               // first suspected from pid_tune_10/11.csv - softening kP
-                                               // just made the approach slower with no benefit
+    const double TUNE_KP           = 10.5;    // 9.0 felt good on hardware (up from 6.0, validated in
+                                               // pid_tune_12/13.csv) - going a bit further to see if more
+                                               // P authority helps redAuto's short 4-12in legs even more;
+                                               // watch error_in for oscillation/overshoot 9.0 didn't have
     const double TUNE_KI           = 0.5;     // was 0.2 (0.4 before that) - the real bug: with KP=4.5
                                                // and START_I=1.0, error never dropped below 1.0in
                                                // before the 3s timeout in EITHER pid_tune_12/13 run, so

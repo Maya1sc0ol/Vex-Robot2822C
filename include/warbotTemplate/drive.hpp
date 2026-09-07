@@ -357,7 +357,8 @@ enum class HeadingHoldMode {
 void PID_driveInches(double inches, int maxSpeed = 127,
     double driveTolerance = 0.5, HeadingHoldMode holdMode = HeadingHoldMode::NONE,
     double driveHeadingKp = 0.4, double driveRampInPerTick = 0.3,
-    double headingTarget = std::numeric_limits<double>::quiet_NaN()) {
+    double headingTarget = std::numeric_limits<double>::quiet_NaN(),
+    bool coastAfterStop = true) {
         // Reset PID state so each call starts fresh.
         drivePIDConfig.prev_error = 0;
         drivePIDConfig.prev_measurement = 0;
@@ -488,13 +489,43 @@ void PID_driveInches(double inches, int maxSpeed = 127,
             pros::delay(kLoopDelayMs);
         }
 
-        // Actively brake to a stop (instead of just cutting power and coasting), then release
-        // back to coast so a later joystick/PID call isn't fighting a locked drivetrain.
+        // Actively brake to a stop (instead of just cutting power and coasting). If another
+        // blocking PID call is coming next (coastAfterStop=false), leave it braked - that call
+        // will immediately override with its own move commands regardless of brake mode, so
+        // releasing to coast here would just be a wasted round trip. Only release back to coast
+        // (paying the settle delay) when a joystick/PID call isn't guaranteed to follow, e.g. the
+        // last leg of an auton before opcontrol() takes over.
         for (auto& m : leftMotors)  m.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
         for (auto& m : rightMotors) m.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
         moveLeftSide(0);
         moveRightSide(0);
-        pros::delay(kLoopDelayMs);
+        if (coastAfterStop) {
+            pros::delay(kLoopDelayMs);
+            for (auto& m : leftMotors)  m.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
+            for (auto& m : rightMotors) m.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
+        }
+    }
+
+    // Drives straight at a fixed raw power for a fixed duration - no distance target, no
+    // heading correction (nothing to correct against without one). For moves better specified
+    // by time than distance (e.g. "drive backwards full speed for 1 second"). Ends with the same
+    // brake-to-stop-then-coast sequence as PID_driveInches/PID_turnDegrees.
+    // speed      : raw motor power, -127..127 (negative = backward).
+    // durationMs : how long to hold that power before stopping.
+    void driveTimed(int speed, int durationMs) {
+        uint32_t startTime = pros::millis();
+        while (pros::millis() - startTime < (uint32_t)durationMs) {
+            if (checkAutonAbort()) break;
+            moveLeftSide(speed);
+            moveRightSide(speed);
+            pros::delay(10);
+        }
+
+        for (auto& m : leftMotors)  m.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
+        for (auto& m : rightMotors) m.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
+        moveLeftSide(0);
+        moveRightSide(0);
+        pros::delay(10);
         for (auto& m : leftMotors)  m.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
         for (auto& m : rightMotors) m.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
     }
@@ -550,7 +581,8 @@ void PID_driveInches(double inches, int maxSpeed = 127,
     // degrees      : how much to turn; positive = CW, negative = CCW.
     // maxSpeed     : motor power cap, 0..127.
     // turnTolerance: exit when within this many degrees of the target (default 1.0°).
-    void PID_turnDegrees(double degrees, int maxSpeed = 127, double turnTolerance = 1.0) {
+    void PID_turnDegrees(double degrees, int maxSpeed = 127, double turnTolerance = 1.0,
+        bool coastAfterStop = true) {
         turnPIDConfig.prev_error = 0;
         turnPIDConfig.prev_measurement = 0;
         turnPIDConfig.integral   = 0;
@@ -658,14 +690,17 @@ void PID_driveInches(double inches, int maxSpeed = 127,
         verticalDelta();
         horizontalDelta();
 
-        // Actively brake to a stop, then release back to coast (see PID_driveInches for why).
+        // Actively brake to a stop, then release back to coast unless another blocking PID call
+        // is coming next (see PID_driveInches for why coastAfterStop skips the round trip).
         for (auto& m : leftMotors)  m.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
         for (auto& m : rightMotors) m.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
         moveLeftSide(0);
         moveRightSide(0);
-        pros::delay(kLoopDelayMs);
-        for (auto& m : leftMotors)  m.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
-        for (auto& m : rightMotors) m.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
+        if (coastAfterStop) {
+            pros::delay(kLoopDelayMs);
+            for (auto& m : leftMotors)  m.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
+            for (auto& m : rightMotors) m.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
+        }
     }
 
     // Point-turn to an ABSOLUTE heading (unlike PID_turnDegrees, which is relative to wherever
@@ -677,9 +712,10 @@ void PID_driveInches(double inches, int maxSpeed = 127,
     // Known limitation: does not account for `mirrored` - PID_turnDegrees applies its own mirror
     // flip internally, so calling this under setMirrored(true) would double-flip the delta. No
     // current caller combines the two (redLeft(), the only mirrored routine, doesn't turn).
-    void PID_turnToHeading(double targetAngle, int maxSpeed = 127, double turnTolerance = 1.0) {
+    void PID_turnToHeading(double targetAngle, int maxSpeed = 127, double turnTolerance = 1.0,
+        bool coastAfterStop = true) {
         double delta = wrap180(targetAngle - pose.angle);
-        PID_turnDegrees(delta, maxSpeed, turnTolerance);
+        PID_turnDegrees(delta, maxSpeed, turnTolerance, coastAfterStop);
     }
 
     enum swingSide {

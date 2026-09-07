@@ -6,6 +6,8 @@ extern warbots::Drive drive;
 void register_autons();
 
 void redAuto();
+void mayaRed();
+void mayaBlue();
 void redLeft();
 void blueAuto();
 void skills();
