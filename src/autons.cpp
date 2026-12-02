@@ -160,14 +160,41 @@ void mayaRed(){
     // Time-based, not distance-based - full speed backward for 1s. Last action, so this
     // internally releases the drivetrain back to coast before opcontrol() could take over.
     drive.driveTimed(-127, 1000);
+    drive.PID_driveInches(1, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading, false);
+     drive.driveTimed(-127, 1000);
+     drive.PID_driveInches(1, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading, false);
 }
 
 // Mirror of mayaRed() - PID_turnDegrees() applies its own mirror flip internally, so the one
 // turn in the sequence comes out reversed; both drive legs and the timed backward leg are
 // symmetric left/right and need no mirroring.
 void mayaBlue(){
-    drive.setMirrored(true);
-    mayaRed();
+    double heading = 0.0;
+
+    closeclaw();
+    pros::delay(CLAW_SETTLE_MS);
+
+    armGoTo(ARM_FIRST_LEVEL_DEG, ARM_TOLERANCE_DEG);
+
+    drive.PID_driveInches(5, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading, false);
+
+    openclaw();  // score
+    pros::delay(CLAW_SETTLE_MS);
+
+    drive.PID_driveInches(-3, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading, false);
+
+    armGoTo(ARM_HIGHEST_DEG, ARM_TOLERANCE_DEG);
+    armGoTo(ARM_HOME_DEG, ARM_TOLERANCE_DEG);
+
+    heading -= 45.0;  // left turn (CW-positive convention)
+    drive.PID_turnToHeading(heading, 127, 1.0, false);
+
+    // Time-based, not distance-based - full speed backward for 1s. Last action, so this
+    // internally releases the drivetrain back to coast before opcontrol() could take over.
+    drive.driveTimed(-127, 1000);
+    drive.PID_driveInches(1, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading, false);
+    drive.driveTimed(-127, 1000);
+     drive.PID_driveInches(1, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading, false);
 }
 
 void redLeft(){
@@ -180,7 +207,10 @@ void blueAuto() {
 }
 
 void skills() {
+    double heading = 0.0;
+  drive.PID_driveInches(38, 127, 0.5, HeadingHoldMode::IMU_HEADING, 0.4, 0.3, heading, false);
 }
+
 
 // Drives out and back holding heading via the IMU, logging full drivetrain/IMU/tracker/pose
 // telemetry to a fresh SD card CSV each run.

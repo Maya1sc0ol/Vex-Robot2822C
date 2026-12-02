@@ -50,7 +50,7 @@
  * If you find doing pros::Motor() to be tedious and you'd prefer just to do
  * Motor, you can use the namespace with the following commented out line.
  *
- * IMPORTANT: Only the okapi or pros namespace may be used, not both
+ * IMPOR Only the okapi or pros namespace may be used, not both
  * concurrently! The okapi namespace will export all symbols inside the pros
  * namespace.
  */

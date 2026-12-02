@@ -21,12 +21,11 @@ void groupControl(double goal) {
     group.move((int32_t)outputMain);
 }
 void openclaw(){
-    claw.move_absolute(700, 400);
+    claw.move_absolute(4, 400);
 }
 void closeclaw(){
-claw.move_absolute(0, 400);
+claw.move_absolute(650, 400);
 }
-
 // Blocking: drives the arm to targetDeg and returns once within toleranceDeg,
 // or armPID.timeout elapses. Mirrors Drive's PID_driveInches/PID_turnDegrees
 // for use in autons.
